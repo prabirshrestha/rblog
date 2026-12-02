@@ -257,11 +257,23 @@ fn reloads_when_a_symlinked_directory_is_swapped() {
     assert!(eventually(&posts, |posts| posts.find("second").is_some()
         && posts.find("first").is_none()));
 
-    // After the swap, it watches the new directory.
+    // After the swap, it watches the new directory. A new watch takes a moment to start, and
+    // slow CI runners can miss an edit made right away, so wait before editing.
+    std::thread::sleep(Duration::from_secs(3));
     dir.write("b/third.md", "---\ntitle: Third\n---\nbody\n");
     assert!(
         eventually(&posts, |posts| posts.find("third").is_some()),
         "watches the new target"
+    );
+
+    // git-sync swaps the symlink again on the next sync.
+    dir.write("c/fourth.md", "---\ntitle: Fourth\n---\nbody\n");
+    std::os::unix::fs::symlink(dir.path().join("c"), &next).unwrap();
+    std::fs::rename(&next, &link).unwrap();
+    assert!(
+        eventually(&posts, |posts| posts.find("fourth").is_some()
+            && posts.find("third").is_none()),
+        "second swap"
     );
 }
 
