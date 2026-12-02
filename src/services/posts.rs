@@ -1,23 +1,29 @@
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use laravel::config::Section;
 use laravel::container::singleton;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::config::blog::Blog;
 use crate::models::Post;
 
-/// The posts the blog serves. When reloading is on, the posts directory is checked at most once
-/// per interval, on the next request, and reloaded if any file changed. This also catches a
-/// symlinked directory being swapped, as git-sync does.
+/// How long the directory must stay quiet before a change reloads the posts, so a burst of
+/// writes, such as a git pull, reloads once.
+const DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// How long a new watch gets to start before the posts are reloaded once more.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// The posts the blog serves, kept in memory, so requests never read post files. When watching
+/// is on, a file watcher reloads the posts after the posts directory changes. It also watches the
+/// parent of each symlink in the path, so a swapped symlink, as git-sync makes, reloads them too.
 pub struct Posts {
-    dir: PathBuf,
-    interval: Option<Duration>,
-    current: RwLock<Arc<Catalog>>,
-    last_check: Mutex<(Instant, u64)>,
+    current: Arc<RwLock<Arc<Catalog>>>,
+    events: Option<Sender<Message>>,
 }
 
 /// A loaded set of posts.
@@ -26,58 +32,170 @@ pub struct Catalog {
     published: Vec<String>,
 }
 
+enum Message {
+    Changed(notify::Result<notify::Event>),
+    Stop,
+}
+
 #[singleton]
 async fn posts(blog: Section<Blog>) -> laravel::Result<Posts> {
     // Resolve a relative directory against APP_BASE_PATH, like Laravel does for `public` and `resources`.
     let dir = laravel::config().app.base_path.join(&blog.posts_dir);
-    let interval = (blog.reload_interval > 0).then(|| Duration::from_secs(blog.reload_interval));
-    Posts::new(dir, interval)
+    Posts::new(dir, blog.watch)
 }
 
 impl Posts {
-    pub fn new(dir: PathBuf, interval: Option<Duration>) -> laravel::Result<Self> {
-        let catalog = load(&dir)?;
-        let fingerprint = fingerprint(&dir);
+    pub fn new(dir: PathBuf, watch: bool) -> laravel::Result<Self> {
+        let current = Arc::new(RwLock::new(Arc::new(load(&dir)?)));
+        let events = if watch {
+            start_watcher(dir, current.clone())
+        } else {
+            None
+        };
 
-        Ok(Self {
-            dir,
-            interval,
-            current: RwLock::new(Arc::new(catalog)),
-            last_check: Mutex::new((Instant::now(), fingerprint)),
-        })
+        Ok(Self { current, events })
     }
 
-    /// Returns the current posts, reloading them first if the directory changed.
+    /// Returns the current posts.
     pub fn current(&self) -> Arc<Catalog> {
-        if let Some(interval) = self.interval {
-            self.reload_if_changed(interval);
-        }
         self.current.read().unwrap().clone()
     }
+}
 
-    fn reload_if_changed(&self, interval: Duration) {
-        // One request checks at a time; the others keep serving the current posts.
-        let Ok(mut last_check) = self.last_check.try_lock() else {
-            return;
-        };
-        if last_check.0.elapsed() < interval {
-            return;
+impl Drop for Posts {
+    fn drop(&mut self) {
+        if let Some(events) = &self.events {
+            let _ = events.send(Message::Stop);
         }
-        last_check.0 = Instant::now();
+    }
+}
 
-        let fingerprint = fingerprint(&self.dir);
-        if fingerprint == last_check.1 {
-            return;
+/// Starts watching on a background thread. When the directory can't be watched, logs a warning
+/// and returns `None`, so the posts loaded at startup keep being served.
+fn start_watcher(dir: PathBuf, current: Arc<RwLock<Arc<Catalog>>>) -> Option<Sender<Message>> {
+    let (events, receiver) = mpsc::channel();
+    let watcher = match watch(&dir, &events) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            tracing::warn!(?dir, %error, "cannot watch posts; changes need a restart");
+            return None;
         }
-        last_check.1 = fingerprint;
+    };
 
-        match load(&self.dir) {
-            Ok(catalog) => {
-                *self.current.write().unwrap() = Arc::new(catalog);
-                tracing::info!(dir = ?self.dir, "reloaded posts");
+    let thread_events = events.clone();
+    let spawned = std::thread::Builder::new()
+        .name("posts-watcher".into())
+        .spawn(move || run(dir, current, watcher, thread_events, receiver));
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "cannot start the posts watcher; changes need a restart");
+        return None;
+    }
+
+    Some(events)
+}
+
+/// Watches the directory recursively and the parent of each symlink in its path.
+fn watch(dir: &Path, events: &Sender<Message>) -> notify::Result<RecommendedWatcher> {
+    let events = events.clone();
+    let mut watcher = notify::recommended_watcher(move |event| {
+        let _ = events.send(Message::Changed(event));
+    })?;
+    watcher.watch(dir, RecursiveMode::Recursive)?;
+    for parent in symlink_parents(dir) {
+        if let Err(error) = watcher.watch(&parent, RecursiveMode::NonRecursive) {
+            tracing::warn!(?parent, %error, "cannot watch a symlink's parent");
+        }
+    }
+
+    Ok(watcher)
+}
+
+fn run(
+    dir: PathBuf,
+    current: Arc<RwLock<Arc<Catalog>>>,
+    mut watcher: RecommendedWatcher,
+    events: Sender<Message>,
+    receiver: Receiver<Message>,
+) {
+    let mut resolved = std::fs::canonicalize(&dir).ok();
+
+    loop {
+        match receiver.recv() {
+            // Reading the directory makes access events, so they'd reload the posts forever.
+            Ok(Message::Changed(Ok(event))) if matches!(event.kind, EventKind::Access(_)) => continue,
+            Ok(Message::Changed(Ok(_))) => {}
+            Ok(Message::Changed(Err(error))) => {
+                tracing::warn!(?dir, %error, "posts watcher error");
+                continue;
             }
-            // Keep serving the last good posts until the files are fixed.
-            Err(error) => tracing::warn!(dir = ?self.dir, %error, "cannot reload posts"),
+            Ok(Message::Stop) | Err(_) => return,
+        }
+
+        // Wait until the directory stays quiet, then reload once.
+        loop {
+            match receiver.recv_timeout(DEBOUNCE) {
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Message::Changed(_)) => {}
+                Err(RecvTimeoutError::Timeout) => break,
+            }
+        }
+
+        // After a symlink swap, the old watch follows the old directory, so watch the new one.
+        // Watch it before reloading, so a change made during the reload isn't missed.
+        let now = std::fs::canonicalize(&dir).ok();
+        let rewatched = now != resolved;
+        if rewatched {
+            resolved = now;
+            match watch(&dir, &events) {
+                // Replacing the watcher drops the old one, which stops its watches.
+                Ok(new) => drop(std::mem::replace(&mut watcher, new)),
+                Err(error) => tracing::warn!(?dir, %error, "cannot watch the new posts directory"),
+            }
+        }
+
+        reload(&dir, &current);
+
+        // A new watch can miss changes made while it starts, such as on macOS, so reload once
+        // more after it settles.
+        if rewatched {
+            match receiver.recv_timeout(SETTLE) {
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                // A change starts the normal debounce on the next pass.
+                Ok(Message::Changed(_)) => {
+                    let _ = events.send(Message::Changed(Ok(notify::Event::default())));
+                }
+                Err(RecvTimeoutError::Timeout) => reload(&dir, &current),
+            }
+        }
+    }
+}
+
+fn reload(dir: &Path, current: &RwLock<Arc<Catalog>>) {
+    match load(dir) {
+        Ok(catalog) => {
+            *current.write().unwrap() = Arc::new(catalog);
+            tracing::info!(?dir, "reloaded posts");
+        }
+        // Keep serving the last good posts until the files are fixed.
+        Err(error) => tracing::warn!(?dir, %error, "cannot reload posts"),
+    }
+}
+
+/// The parent directory of each symlink in the path. Renaming a symlink, as git-sync does to swap
+/// it, changes its parent.
+fn symlink_parents(path: &Path) -> Vec<PathBuf> {
+    let mut parents = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        let is_symlink = std::fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.is_symlink());
+        if is_symlink
+            && let Some(parent) = current.parent()
+            && !parents.iter().any(|known| known == parent)
+        {
+            parents.push(parent.to_path_buf());
+        }
+        if !current.pop() {
+            return parents;
         }
     }
 }
@@ -103,36 +221,5 @@ impl Catalog {
 
     pub fn find(&self, slug: &str) -> Option<&Post> {
         self.posts.get(slug)
-    }
-}
-
-/// Hashes the resolved directory and the path, size, and modified time of every file under it.
-fn fingerprint(dir: &Path) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    std::fs::canonicalize(dir).ok().hash(&mut hasher);
-    hash_dir(dir, &mut hasher);
-    hasher.finish()
-}
-
-fn hash_dir(dir: &Path, hasher: &mut DefaultHasher) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .collect();
-    paths.sort();
-
-    for path in paths {
-        let Ok(metadata) = std::fs::metadata(&path) else {
-            continue;
-        };
-        path.hash(hasher);
-        if metadata.is_dir() {
-            hash_dir(&path, hasher);
-        } else {
-            metadata.len().hash(hasher);
-            metadata.modified().ok().hash(hasher);
-        }
     }
 }

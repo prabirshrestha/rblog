@@ -18,7 +18,7 @@ Post body in Markdown.
 - `title` is required. `slug` is optional, and rblog derives it from the title when it is missing.
 - A post without a `date` is a draft. It is missing from the home page and the RSS feed, but its URL still works.
 - To attach files to a post, put the `.md` file and the files in one directory. rblog serves each file at `/posts/{slug}/{file}`.
-- The `Posts` singleton in `src/services/posts.rs` loads every post at startup. While the server runs, the next request after each `BLOG_RELOAD_INTERVAL` seconds (default `5`, `0` turns it off) checks the directory and reloads it if any file changed. This includes a swapped symlink, as git-sync makes. If the new files fail to parse, rblog logs a warning and keeps serving the last good posts.
+- The `Posts` singleton in `src/services/posts.rs` loads every post at startup. Requests read posts from memory. While the server runs, a `notify` file watcher on a background thread reloads the posts 250 ms after the posts directory stops changing; `BLOG_WATCH=false` turns it off. It also watches the parent of each symlink in the path, so a swapped symlink, as git-sync makes, reloads the posts and moves the watch to the new directory. If the new files fail to parse, rblog logs a warning and keeps serving the last good posts.
 
 ## Configuration
 

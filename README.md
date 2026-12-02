@@ -29,7 +29,7 @@ Configuration is read from environment variables or `.env`; see `.env.example`. 
 
 ## Reloading posts
 
-rblog picks up post changes without a restart. After `BLOG_RELOAD_INTERVAL` seconds (default `5`), the next request checks the posts directory and reloads it if any file changed. Set it to `0` to load posts only at startup.
+rblog keeps posts in memory and picks up changes without a restart. A file watcher reloads the posts shortly after a file in the posts directory changes, with no polling. It also notices when a symlinked posts directory is swapped, as git-sync does. Set `BLOG_WATCH=false` to load posts only at startup.
 
 The check also follows symlinks, so you can point `BLOG_POSTS_DIR` at a directory that a sync tool swaps atomically, such as [git-sync](https://github.com/kubernetes/git-sync)'s `current` link:
 

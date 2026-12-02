@@ -16,6 +16,7 @@ name = "app"
 [dependencies]
 laravel-rust = { version = "0.1", default-features = false, features = ["minijinja", "opentelemetry"] }
 mimalloc = "0.1"
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 pulldown-cmark = "0.13"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"

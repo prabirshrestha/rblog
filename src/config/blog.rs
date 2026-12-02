@@ -5,9 +5,9 @@ pub struct Blog {
     #[env("BLOG_POSTS_DIR", default = "posts")]
     pub posts_dir: String,
 
-    /// How often, in seconds, to check the posts directory for changes. `0` turns reloading off.
-    #[env("BLOG_RELOAD_INTERVAL", default = 5)]
-    pub reload_interval: u64,
+    /// Whether to reload the posts when the posts directory changes.
+    #[env("BLOG_WATCH", default = true)]
+    pub watch: bool,
 
     #[env("BLOG_GITHUB")]
     pub github: Option<String>,

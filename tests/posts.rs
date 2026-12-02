@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use app::models::Post;
 use app::services::posts::{Catalog, Posts};
@@ -116,31 +117,77 @@ fn parses_windows_line_endings() {
     assert!(post.date.is_some());
 }
 
+/// Waits up to 10 seconds for the watcher to reload the posts.
+fn eventually(posts: &Posts, check: impl Fn(&Catalog) -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if check(&posts.current()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
 #[test]
-fn reloads_changed_posts_after_the_interval() {
+fn reloads_when_posts_change() {
     let dir = TempDir::new("reload");
     dir.write("first.md", "---\ntitle: First\ndate: 2024-01-01T00:00:00Z\n---\nbody\n");
-    let posts = Posts::new(dir.path().to_path_buf(), Some(std::time::Duration::ZERO)).unwrap();
+    let posts = Posts::new(dir.path().to_path_buf(), true).unwrap();
     assert!(posts.current().find("first").is_some());
 
     dir.write(
         "second.md",
         "---\ntitle: Second\ndate: 2024-02-01T00:00:00Z\n---\nbody\n",
     );
-    assert!(posts.current().find("second").is_some());
+    assert!(eventually(&posts, |posts| posts.find("second").is_some()), "new post");
 
-    // A broken post keeps the last good posts.
+    dir.write(
+        "first.md",
+        "---\ntitle: First\ndate: 2024-01-01T00:00:00Z\n---\nedited\n",
+    );
+    assert!(
+        eventually(&posts, |posts| posts.find("first").unwrap().content == "edited"),
+        "edited post"
+    );
+
+    std::fs::remove_file(dir.path().join("second.md")).unwrap();
+    assert!(
+        eventually(&posts, |posts| posts.find("second").is_none()),
+        "deleted post"
+    );
+
+    // A broken post keeps the last good posts, and fixing it reloads them.
     dir.write("broken.md", "no front matter");
-    assert!(posts.current().find("second").is_some());
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(posts.current().find("first").is_some());
+    dir.write("broken.md", "---\ntitle: Fixed\n---\nbody\n");
+    assert!(eventually(&posts, |posts| posts.find("fixed").is_some()), "fixed post");
 }
 
 #[test]
-fn does_not_reload_when_turned_off() {
+fn reloads_attachments_in_new_post_directories() {
+    let dir = TempDir::new("reload-dir");
+    dir.write("first.md", "---\ntitle: First\n---\nbody\n");
+    let posts = Posts::new(dir.path().to_path_buf(), true).unwrap();
+
+    dir.write("trip/trip.md", "---\ntitle: Trip\n---\nbody\n")
+        .write("trip/photo.jpg", "jpg");
+    assert!(eventually(&posts, |posts| {
+        posts
+            .find("trip")
+            .is_some_and(|post| post.attachments.contains_key("photo.jpg"))
+    }));
+}
+
+#[test]
+fn does_not_reload_when_watching_is_off() {
     let dir = TempDir::new("no-reload");
     dir.write("first.md", "---\ntitle: First\n---\nbody\n");
-    let posts = Posts::new(dir.path().to_path_buf(), None).unwrap();
+    let posts = Posts::new(dir.path().to_path_buf(), false).unwrap();
 
     dir.write("second.md", "---\ntitle: Second\n---\nbody\n");
+    std::thread::sleep(Duration::from_millis(600));
     assert!(posts.current().find("second").is_none());
 }
 
@@ -168,17 +215,28 @@ fn requires_a_full_timestamp_for_dates() {
 #[test]
 fn fails_to_load_a_missing_directory() {
     let dir = TempDir::new("missing");
-    assert!(Posts::new(dir.path().join("nope"), None).is_err());
+    assert!(Posts::new(dir.path().join("nope"), true).is_err());
 }
 
 #[test]
-fn waits_for_the_interval_before_reloading() {
-    let dir = TempDir::new("interval");
+fn stops_watching_when_dropped() {
+    let dir = TempDir::new("drop");
     dir.write("first.md", "---\ntitle: First\n---\nbody\n");
-    let posts = Posts::new(dir.path().to_path_buf(), Some(std::time::Duration::from_secs(3600))).unwrap();
+    let posts = Posts::new(dir.path().to_path_buf(), true).unwrap();
+    let before = thread_count();
+    drop(posts);
 
-    dir.write("second.md", "---\ntitle: Second\n---\nbody\n");
-    assert!(posts.current().find("second").is_none());
+    // The watcher thread exits, so dropping it doesn't leak a thread.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while before.is_some() && thread_count() >= before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(before.is_none() || thread_count() < before);
+}
+
+/// The number of threads in this process, where the platform reports it.
+fn thread_count() -> Option<usize> {
+    std::fs::read_dir("/proc/self/task").ok().map(|tasks| tasks.count())
 }
 
 #[cfg(unix)]
@@ -189,17 +247,22 @@ fn reloads_when_a_symlinked_directory_is_swapped() {
         .write("b/second.md", "---\ntitle: Second\n---\nbody\n");
     let link = dir.path().join("current");
     std::os::unix::fs::symlink(dir.path().join("a"), &link).unwrap();
-    let posts = Posts::new(link.clone(), Some(std::time::Duration::ZERO)).unwrap();
+    let posts = Posts::new(link.clone(), true).unwrap();
     assert!(posts.current().find("first").is_some());
 
     // git-sync swaps the symlink atomically.
     let next = dir.path().join("next");
     std::os::unix::fs::symlink(dir.path().join("b"), &next).unwrap();
     std::fs::rename(&next, &link).unwrap();
+    assert!(eventually(&posts, |posts| posts.find("second").is_some()
+        && posts.find("first").is_none()));
 
-    let current = posts.current();
-    assert!(current.find("second").is_some());
-    assert!(current.find("first").is_none());
+    // After the swap, it watches the new directory.
+    dir.write("b/third.md", "---\ntitle: Third\n---\nbody\n");
+    assert!(
+        eventually(&posts, |posts| posts.find("third").is_some()),
+        "watches the new target"
+    );
 }
 
 #[test]
