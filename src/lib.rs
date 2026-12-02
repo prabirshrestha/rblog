@@ -1,9 +1,9 @@
-pub mod app;
-pub mod app_config;
-pub mod cli;
-pub mod controllers;
+mod app;
+pub mod config;
+pub mod http;
 pub mod models;
+pub mod routes;
 pub mod services;
-pub mod utils;
+pub mod testing;
 
-include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+pub use app::{configure, create};

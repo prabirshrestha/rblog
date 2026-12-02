@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        {{ head() }}
+        {{ vite("resources/css/app.css") }}
+    </head>
+    <body class="main">
+        <header class="main-header" role="banner">
+            <a class="home-link" href="/" aria-label="Go to the home page">☗ {{ app_name }}</a>
+            <nav>{% include "partials.social" %}</nav>
+        </header>
+
+        <main>
+            {% block content %}{% endblock %}
+        </main>
+
+        <footer>
+            {% include "partials.social" %}
+            <a href="/rss">RSS</a>
+        </footer>
+
+        {% if blog.syntax_highlight %}
+            <script src="//cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/highlight.min.js"></script>
+            <script>hljs.highlightAll();</script>
+        {% endif %}
+
+        {% if blog.google_analytics %}
+            <script async src="https://www.googletagmanager.com/gtag/js?id={{ blog.google_analytics }}"></script>
+            <script>
+                window.dataLayer = window.dataLayer || [];
+                function gtag() { window.dataLayer.push(arguments); }
+                gtag('js', new Date());
+                gtag('config', {{ blog.google_analytics|tojson }});
+            </script>
+        {% endif %}
+    </body>
+</html>

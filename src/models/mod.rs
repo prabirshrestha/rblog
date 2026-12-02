@@ -1,3 +1,3 @@
-pub mod attachment;
-pub mod post_metadata;
-pub mod posts;
+mod post;
+
+pub use post::{Attachment, Post};

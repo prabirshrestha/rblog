@@ -1,0 +1,145 @@
+use std::path::{Path, PathBuf};
+
+use app::models::Post;
+use app::services::posts::{Catalog, Posts};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("rblog-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, path: &str, content: &str) -> &Self {
+        let path = self.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+        self
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn derives_slug_from_title() {
+    let post = Post::parse("---\ntitle: Hello World Again\n---\nBody").unwrap();
+
+    assert_eq!(post.slug, "hello-world-again");
+    assert_eq!(post.content, "Body");
+}
+
+#[test]
+fn lowercases_explicit_slug() {
+    let post = Post::parse("---\ntitle: T\nslug: ' My-Post '\nsubtitle: Sub\n---\nBody").unwrap();
+
+    assert_eq!(post.slug, "my-post");
+    assert_eq!(post.subtitle.as_deref(), Some("Sub"));
+}
+
+#[test]
+fn rejects_post_without_front_matter() {
+    assert!(Post::parse("# No front matter").is_err());
+    assert!(Post::parse("---\ntitle: Unclosed").is_err());
+    assert!(Post::parse("---\nsubtitle: no title\n---\nBody").is_err());
+}
+
+#[test]
+fn renders_markdown_extensions() {
+    let post = Post::parse("---\ntitle: T\n---\n~~gone~~\n\n| a |\n|---|\n| b |\n\n- [x] done").unwrap();
+
+    assert!(post.html.contains("<del>gone</del>"));
+    assert!(post.html.contains("<table>"));
+    assert!(post.html.contains(r#"type="checkbox""#));
+}
+
+#[test]
+fn orders_published_posts_newest_first_and_hides_undated() {
+    let dir = TempDir::new("order");
+    dir.write("old.md", "---\ntitle: Old\ndate: 2020-01-01T00:00:00Z\n---\nOld")
+        .write("new.md", "---\ntitle: New\ndate: 2024-01-01T00:00:00Z\n---\nNew")
+        .write("draft.md", "---\ntitle: Draft\n---\nDraft")
+        .write("notes.txt", "ignored");
+
+    let posts = Catalog::load(dir.path()).unwrap();
+    let titles: Vec<&str> = posts.published().iter().map(|post| post.title.as_str()).collect();
+
+    assert_eq!(titles, ["New", "Old"]);
+    assert!(posts.find("draft").is_some(), "undated posts stay reachable by URL");
+    assert!(posts.find("notes").is_none());
+}
+
+#[test]
+fn loads_directory_posts_with_attachments() {
+    let dir = TempDir::new("attachments");
+    dir.write(
+        "trip/post.md",
+        "---\ntitle: Trip\ndate: 2024-01-01T00:00:00Z\n---\n![x](./photo.jpg)",
+    )
+    .write("trip/photo.jpg", "jpg");
+
+    let posts = Catalog::load(dir.path()).unwrap();
+    let post = posts.find("trip").unwrap();
+
+    assert_eq!(post.attachments.len(), 1);
+    assert!(post.attachments["photo.jpg"].path.ends_with("trip/photo.jpg"));
+}
+
+#[test]
+fn rejects_duplicate_slugs_and_empty_post_directories() {
+    let dir = TempDir::new("duplicate");
+    dir.write("a.md", "---\ntitle: Same\n---\nA")
+        .write("b.md", "---\ntitle: Same\n---\nB");
+    assert!(Catalog::load(dir.path()).is_err());
+
+    let dir = TempDir::new("empty");
+    dir.write("folder/photo.jpg", "jpg");
+    assert!(Catalog::load(dir.path()).is_err());
+}
+
+#[test]
+fn parses_windows_line_endings() {
+    let post = Post::parse("---\r\ntitle: Crlf\r\ndate: 2024-01-01T00:00:00Z\r\n---\r\nBody\r\n").unwrap();
+
+    assert_eq!(post.slug, "crlf");
+    assert_eq!(post.content, "Body");
+    assert!(post.date.is_some());
+}
+
+#[test]
+fn reloads_changed_posts_after_the_interval() {
+    let dir = TempDir::new("reload");
+    dir.write("first.md", "---\ntitle: First\ndate: 2024-01-01T00:00:00Z\n---\nbody\n");
+    let posts = Posts::new(dir.path().to_path_buf(), Some(std::time::Duration::ZERO)).unwrap();
+    assert!(posts.current().find("first").is_some());
+
+    dir.write(
+        "second.md",
+        "---\ntitle: Second\ndate: 2024-02-01T00:00:00Z\n---\nbody\n",
+    );
+    assert!(posts.current().find("second").is_some());
+
+    // A broken post keeps the last good posts.
+    dir.write("broken.md", "no front matter");
+    assert!(posts.current().find("second").is_some());
+}
+
+#[test]
+fn does_not_reload_when_turned_off() {
+    let dir = TempDir::new("no-reload");
+    dir.write("first.md", "---\ntitle: First\n---\nbody\n");
+    let posts = Posts::new(dir.path().to_path_buf(), None).unwrap();
+
+    dir.write("second.md", "---\ntitle: Second\n---\nbody\n");
+    assert!(posts.current().find("second").is_none());
+}
