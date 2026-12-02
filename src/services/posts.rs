@@ -74,6 +74,9 @@ impl Drop for Posts {
 /// and returns `None`, so the posts loaded at startup keep being served.
 fn start_watcher(dir: PathBuf, current: Arc<RwLock<Arc<Catalog>>>) -> Option<Sender<Message>> {
     let (events, receiver) = mpsc::channel();
+    // Resolve the symlink before watching, so a swap that happens while the thread starts is
+    // seen as a change.
+    let resolved = std::fs::canonicalize(&dir).ok();
     let watcher = match watch(&dir, &events) {
         Ok(watcher) => watcher,
         Err(error) => {
@@ -85,7 +88,7 @@ fn start_watcher(dir: PathBuf, current: Arc<RwLock<Arc<Catalog>>>) -> Option<Sen
     let thread_events = events.clone();
     let spawned = std::thread::Builder::new()
         .name("posts-watcher".into())
-        .spawn(move || run(dir, current, watcher, thread_events, receiver));
+        .spawn(move || run(dir, resolved, current, watcher, thread_events, receiver));
     if let Err(error) = spawned {
         tracing::warn!(%error, "cannot start the posts watcher; changes need a restart");
         return None;
@@ -112,13 +115,12 @@ fn watch(dir: &Path, events: &Sender<Message>) -> notify::Result<RecommendedWatc
 
 fn run(
     dir: PathBuf,
+    mut resolved: Option<PathBuf>,
     current: Arc<RwLock<Arc<Catalog>>>,
     mut watcher: RecommendedWatcher,
     events: Sender<Message>,
     receiver: Receiver<Message>,
 ) {
-    let mut resolved = std::fs::canonicalize(&dir).ok();
-
     loop {
         match receiver.recv() {
             // Reading the directory makes access events, so they'd reload the posts forever.
