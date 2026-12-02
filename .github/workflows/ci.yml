@@ -63,7 +63,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 24.22
           cache: npm
       - name: Build frontend assets
         run: |
@@ -231,7 +231,7 @@ jobs:
           path: .
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 24.22
           cache: npm
       - name: Copy rblog binary to docker directory
         run: |
@@ -273,7 +273,7 @@ jobs:
         run: |
           docker run --rm rblog:ci /usr/bin/rblog --version
           docker run -d --name rblog-smoke -p 127.0.0.1:18080:8080 \
-            -e APP_KEY=base64:$(openssl rand -base64 32) -e APP_URL=http://127.0.0.1:18080 rblog:ci
+            -e APP_URL=http://127.0.0.1:18080 rblog:ci
           trap 'docker logs rblog-smoke; docker rm -f rblog-smoke' EXIT
           curl --fail --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:18080/up
           curl --fail http://127.0.0.1:18080/ | grep Welcome
