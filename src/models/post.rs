@@ -12,7 +12,6 @@ pub struct Post {
     pub slug: String,
     pub date: Option<Timestamp>,
     pub content: String,
-    #[serde(skip)]
     pub html: String,
     #[serde(skip)]
     pub attachments: HashMap<String, Attachment>,
