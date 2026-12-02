@@ -1,7 +1,7 @@
 use laravel::Application;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
-use laravel::head::{Feed, Head, Icon, Robots};
+use laravel::head::{Feed, Head, Robots};
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::session::StartSession;
 
@@ -25,8 +25,6 @@ pub fn configure() -> ApplicationBuilder {
             head.defaults(
                 Head::new()
                     .color_scheme("light dark")
-                    // An empty icon stops browsers from requesting /favicon.ico.
-                    .icon(Icon::new("data:;base64,iVBORw0KGgo="))
                     .feed(Feed::rss("/rss").title(&config.app.name)),
             );
             head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
