@@ -143,3 +143,70 @@ fn does_not_reload_when_turned_off() {
     dir.write("second.md", "---\ntitle: Second\n---\nbody\n");
     assert!(posts.current().find("second").is_none());
 }
+
+#[test]
+fn skips_hidden_files_in_post_directories() {
+    let dir = TempDir::new("hidden");
+    dir.write("post/post.md", "---\ntitle: Post\n---\nBody")
+        .write("post/photo.jpg", "jpg")
+        .write("post/.DS_Store", "x")
+        .write("post/.env", "SECRET=1");
+
+    let posts = Catalog::load(dir.path()).unwrap();
+    let mut names: Vec<&String> = posts.find("post").unwrap().attachments.keys().collect();
+    names.sort();
+
+    assert_eq!(names, ["photo.jpg"]);
+}
+
+#[test]
+fn requires_a_full_timestamp_for_dates() {
+    assert!(Post::parse("---\ntitle: T\ndate: 2024-01-01\n---\nBody").is_err());
+    assert!(Post::parse("---\ntitle: T\ndate: 2024-01-01T08:30:00-07:00\n---\nBody").is_ok());
+}
+
+#[test]
+fn fails_to_load_a_missing_directory() {
+    let dir = TempDir::new("missing");
+    assert!(Posts::new(dir.path().join("nope"), None).is_err());
+}
+
+#[test]
+fn waits_for_the_interval_before_reloading() {
+    let dir = TempDir::new("interval");
+    dir.write("first.md", "---\ntitle: First\n---\nbody\n");
+    let posts = Posts::new(dir.path().to_path_buf(), Some(std::time::Duration::from_secs(3600))).unwrap();
+
+    dir.write("second.md", "---\ntitle: Second\n---\nbody\n");
+    assert!(posts.current().find("second").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn reloads_when_a_symlinked_directory_is_swapped() {
+    let dir = TempDir::new("symlink");
+    dir.write("a/first.md", "---\ntitle: First\n---\nbody\n")
+        .write("b/second.md", "---\ntitle: Second\n---\nbody\n");
+    let link = dir.path().join("current");
+    std::os::unix::fs::symlink(dir.path().join("a"), &link).unwrap();
+    let posts = Posts::new(link.clone(), Some(std::time::Duration::ZERO)).unwrap();
+    assert!(posts.current().find("first").is_some());
+
+    // git-sync swaps the symlink atomically.
+    let next = dir.path().join("next");
+    std::os::unix::fs::symlink(dir.path().join("b"), &next).unwrap();
+    std::fs::rename(&next, &link).unwrap();
+
+    let current = posts.current();
+    assert!(current.find("second").is_some());
+    assert!(current.find("first").is_none());
+}
+
+#[test]
+fn keeps_raw_html_and_escapes_nothing_else() {
+    // Posts are trusted content, so raw HTML passes through, as it did before the migration.
+    let post = Post::parse("---\ntitle: T\n---\n<video src=\"a.mp4\"></video>\n\n2 < 3 & 4").unwrap();
+
+    assert!(post.html.contains(r#"<video src="a.mp4"></video>"#));
+    assert!(post.html.contains("2 &lt; 3 &amp; 4"));
+}

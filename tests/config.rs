@@ -65,3 +65,27 @@ async fn uses_app_name_and_url_in_feed(app: Application) {
     assert!(body.contains("<title>Prabir"));
     assert!(body.contains("<link>http://localhost/posts/welcome/</link>"));
 }
+
+fn app_with_unsafe_settings() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("APP_NAME", "<script>alert(1)</script>"),
+            ("BLOG_MASTODON", r#"https://m.social/@a" onmouseover="alert(1)"#),
+            ("BLOG_DISQUS", "x\";alert(1);//"),
+            ("GOOGLE_ANALYTICS_MEASUREMENT_ID", "</script><script>alert(1)</script>"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = app_with_unsafe_settings)]
+async fn escapes_settings_in_html_and_scripts(app: Application) {
+    let body = app.get("/posts/welcome/").await.text();
+
+    assert!(!body.contains("<script>alert(1)"));
+    assert!(!body.contains(r#"" onmouseover=""#));
+    assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(body.contains(r#"var disqus_shortname = "x\";alert(1);//";"#));
+
+    let rss = app.get("/rss").await.text();
+    assert!(!rss.contains("<script>alert(1)"));
+}

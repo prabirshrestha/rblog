@@ -184,3 +184,36 @@ async fn serves_empty_favicon(app: Application) {
     response.assert_ok();
     assert!(response.text().is_empty());
 }
+
+#[laravel::test]
+async fn uses_subtitle_as_description(app: Application) {
+    app.get("/posts/welcome/")
+        .await
+        .assert_head()
+        .meta("description", "Hello World!");
+}
+
+#[laravel::test]
+async fn answers_head_requests_without_a_body(app: Application) {
+    for path in ["/", "/posts/welcome/", "/rss", "/posts/welcome/attachment.txt"] {
+        let response = app.request(laravel::http::Method::HEAD, path).await;
+        response.assert_ok();
+        assert!(response.text().is_empty(), "{path}");
+    }
+}
+
+#[laravel::test]
+async fn shows_dated_posts_on_home_and_in_feed(app: Application) {
+    let home = app.get("/").await.text();
+    assert!(home.contains(r#"<time datetime="2020-04-26T00:00Z">26-Apr-2020</time>"#));
+
+    let post = app.get("/posts/welcome/").await.text();
+    assert!(post.contains(r#"<time datetime="2020-04-26T00:00Z">26-Apr-2020</time>"#));
+}
+
+#[laravel::test]
+async fn does_not_serve_hidden_files_or_the_post_source(app: Application) {
+    for path in ["/posts/welcome/.DS_Store", "/posts/welcome/welcome.md"] {
+        app.get(path).await.assert_not_found();
+    }
+}
