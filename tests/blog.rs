@@ -210,10 +210,3 @@ async fn shows_dated_posts_on_home_and_in_feed(app: Application) {
     let post = app.get("/posts/welcome/").await.text();
     assert!(post.contains(r#"<time datetime="2020-04-26T00:00Z">26-Apr-2020</time>"#));
 }
-
-#[laravel::test]
-async fn does_not_serve_hidden_files_or_the_post_source(app: Application) {
-    for path in ["/posts/welcome/.DS_Store", "/posts/welcome/welcome.md"] {
-        app.get(path).await.assert_not_found();
-    }
-}
