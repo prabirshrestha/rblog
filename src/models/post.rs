@@ -72,7 +72,10 @@ impl Post {
         let mut post = Self::load_file(&markdown)?;
 
         for path in files.into_iter().filter(|path| *path != markdown) {
-            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            // Hidden files, such as `.DS_Store` or editor swap files, aren't attachments.
+            if let Some(name) = path.file_name().and_then(|name| name.to_str())
+                && !name.starts_with('.')
+            {
                 post.attachments.insert(name.to_owned(), Attachment { path });
             }
         }
