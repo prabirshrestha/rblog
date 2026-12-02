@@ -1,0 +1,2 @@
+# Gitignored files that worktree tools (Codex, Claude Code) copy into new worktrees.
+.env

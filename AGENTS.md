@@ -18,7 +18,7 @@ Post body in Markdown.
 - `title` is required. `slug` is optional, and rblog derives it from the title when it is missing.
 - A post without a `date` is a draft. It is missing from the home page and the RSS feed, but its URL still works.
 - To attach files to a post, put the `.md` file and the files in one directory. rblog serves each file at `/posts/{slug}/{file}`.
-- The `Posts` singleton in `src/services/posts.rs` loads every post at startup. While the server runs, the next request after each `BLOG_RELOAD_INTERVAL` seconds (default `1`, `0` turns it off) checks the directory and reloads it if any file changed. This includes a swapped symlink, as git-sync makes. If the new files fail to parse, rblog logs a warning and keeps serving the last good posts.
+- The `Posts` singleton in `src/services/posts.rs` loads every post at startup. While the server runs, the next request after each `BLOG_RELOAD_INTERVAL` seconds (default `5`, `0` turns it off) checks the directory and reloads it if any file changed. This includes a swapped symlink, as git-sync makes. If the new files fail to parse, rblog logs a warning and keeps serving the last good posts.
 
 ## Configuration
 
@@ -29,10 +29,7 @@ rblog reads its settings from environment variables and `.env`. `.env.example` l
 - `src/app.rs` shares these settings with every view as `blog` and `giscus`.
 - A relative `BLOG_POSTS_DIR` resolves against `APP_BASE_PATH`, the same as `public` and `resources`.
 
-A production server also needs these:
-
-- An `APP_KEY`. Run `rblog key:generate --show` to create one.
-- The `posts`, `resources/views`, and `public` directories in the directory the server starts from. rblog reads them from disk at runtime. If a process manager starts rblog somewhere else, set `APP_BASE_PATH` in its environment; `.env` can't set it.
+A production server needs the `posts`, `resources/views`, and `public` directories in the directory the server starts from. rblog reads them from disk at runtime. If a process manager starts rblog somewhere else, set `APP_BASE_PATH` in its environment; `.env` can't set it.
 
 rblog has no session, cookies, or CSRF protection. `src/app.rs` removes that middleware because the blog has no forms or logins, so responses set no cookies. Page titles and other `<head>` tags come from Laravel's head metadata (`with_head` in `src/app.rs` and `head::merge` in handlers), rendered by `{{ head() }}` in the layout.
 
@@ -51,12 +48,13 @@ rblog has no session, cookies, or CSRF protection. `src/app.rs` removes that mid
 
 ## Commands
 
-Run `mise install` once to get the pinned Laravel CLI and Node.
+Run `mise install` once to get the pinned Laravel CLI and Node. The project's `.npmrc` sets `min-release-age`, which needs npm 11.14 or later; the pinned Node 24.22 ships npm 11.19. `.cargo/config.toml` applies the same 7-day limit to crates.
 
 - Build the CSS: `npm install && npm run build`
 - Run the tests: `cargo test`. `tests/server.rs` checks the built CSS only after `npm run build`.
 - Start the server: `cargo run -- serve`
-- Start the server and Vite with hot reload: `npm run dev`. The server restarts when Rust code or `.env` changes.
+- Create `.env` once per checkout: `cp .env.example .env`. `.worktreeinclude` copies `.env` into new worktrees.
+- Start the server and Vite with hot reload: `laravel dev` (or `npm run dev`). Open `http://localhost:8000`. The server restarts when Rust code or `.env` changes. Without `.env`, `APP_ENV` defaults to `production`, and Laravel rejects hosts other than the `APP_URL` host, such as `127.0.0.1`, with `400 Bad Request`.
 - List routes and other commands: `laravel route:list` and `laravel list`, or `cargo run -- <command>`
 - Lint and format: `cargo clippy --all-targets` and `cargo fmt`
 
