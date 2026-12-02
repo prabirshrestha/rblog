@@ -7,7 +7,7 @@ pub async fn show(Params((slug, name)): Params<(String, String)>, posts: Inject<
     let lowercase = slug.to_lowercase();
     if slug != lowercase {
         return Ok(Redirect::to(format!("/posts/{lowercase}/{name}"))
-            .status(303)
+            .status(308)
             .into_response());
     }
 

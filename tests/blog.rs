@@ -42,7 +42,7 @@ async fn serves_rss(app: Application) {
 async fn redirects_mixed_case_post_and_attachment(app: Application) {
     for (path, status, location) in [
         ("/posts/Welcome/", 308, "/posts/welcome/"),
-        ("/posts/Welcome/attachment.txt", 303, "/posts/welcome/attachment.txt"),
+        ("/posts/Welcome/attachment.txt", 308, "/posts/welcome/attachment.txt"),
     ] {
         let response = app.get(path).await;
         response.assert_status(status);
@@ -73,6 +73,14 @@ async fn serves_attachment_and_byte_range(app: Application) {
 #[laravel::test]
 async fn links_vite_stylesheet(app: Application) {
     let body = app.get("/").await.text();
+    // While `npm run dev` runs, `public/hot` points the layout at Vite's dev server instead.
+    if std::path::Path::new("public/hot").exists() {
+        assert!(
+            body.contains("/resources/css/app.css"),
+            "layout links Vite's dev server"
+        );
+        return;
+    }
     let stylesheet = body
         .split('"')
         .find(|value| value.starts_with("/build/assets/") && value.ends_with(".css"))
@@ -109,7 +117,7 @@ async fn renders_head_metadata(app: Application) {
     app.get("/posts/welcome/")
         .await
         .assert_head()
-        .title("Welcome · Laravel")
+        .title("Welcome · rblog")
         .link("alternate", "/rss")
         .missing("robots");
 
@@ -130,4 +138,49 @@ async fn keeps_existing_post_urls(app: Application) {
 
     let rss = app.get("/rss").await.text();
     assert!(rss.contains("/posts/welcome/</link>"));
+}
+
+#[laravel::test]
+async fn rss_escapes_post_html(app: Application) {
+    let body = app.get("/rss").await.text();
+    assert!(body.contains("<guid isPermaLink=\"true\">http://localhost/posts/welcome/</guid>"));
+    assert!(body.contains("&lt;h2&gt;What is Lorem Ipsum?&lt;/h2&gt;"));
+    assert!(!body.contains("CDATA[---"));
+}
+
+#[laravel::test]
+async fn does_not_serve_files_outside_attachments(app: Application) {
+    for path in [
+        "/posts/welcome/welcome.md",
+        "/posts/welcome/..%2Fwelcome.md",
+        "/posts/welcome/..%2F..%2FCargo.toml",
+        "/posts/%2e%2e/",
+        "/posts/welcome/%2e%2e%2f%2e%2e%2f.env",
+        "/.env",
+        "/../Cargo.toml",
+    ] {
+        let response = app.get(path).await;
+        assert!(
+            matches!(response.status().as_u16(), 400 | 404),
+            "{path} returned {}",
+            response.status()
+        );
+    }
+}
+
+#[laravel::test]
+async fn sets_no_cookies_and_safe_headers(app: Application) {
+    for path in ["/", "/posts/welcome/", "/rss", "/missing"] {
+        let response = app.get(path).await;
+        assert!(response.header("set-cookie").is_none(), "{path} sets a cookie");
+        assert_eq!(response.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(response.header("x-frame-options"), Some("SAMEORIGIN"));
+    }
+}
+
+#[laravel::test]
+async fn serves_empty_favicon(app: Application) {
+    let response = app.get("/favicon.ico").await;
+    response.assert_ok();
+    assert!(response.text().is_empty());
 }
