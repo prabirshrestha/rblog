@@ -1,0 +1,3 @@
+[tools]
+"github:laravel/cli-releases" = "0.3.0"
+node = "24.22"

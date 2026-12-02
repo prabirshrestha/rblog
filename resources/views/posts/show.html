@@ -1,0 +1,47 @@
+{% extends "layouts.app" %}
+
+{% block content %}
+    <article>
+        <header>
+            <h1>{{ post.title }}</h1>
+            {% if post.date %}
+                <time datetime="{{ post.date|date("%Y-%m-%dT%H:%MZ") }}">{{ post.date|date("%e-%b-%Y") }}</time>
+            {% endif %}
+        </header>
+
+        <section id="post-content">
+            {{ content }}
+        </section>
+
+        <section>
+            {% if giscus.repo %}
+                <div class="giscus"></div>
+                <script src="{{ giscus.script_src }}"
+                    data-repo="{{ giscus.repo }}"
+                    data-repo-id="{{ giscus.repo_id }}"
+                    data-category="{{ giscus.category }}"
+                    data-category-id="{{ giscus.category_id }}"
+                    data-mapping="{{ giscus.mapping }}"
+                    data-reactions-enabled="{{ giscus.reactions_enabled }}"
+                    data-emit-metadata="{{ giscus.emit_metadata }}"
+                    data-theme="{{ giscus.theme }}"
+                    data-lang="{{ giscus.lang }}"
+                    crossorigin="{{ giscus.crossorigin }}"
+                    async>
+                </script>
+            {% endif %}
+
+            {% if blog.disqus %}
+                <div id="disqus_thread"></div>
+                <script>
+                    var disqus_shortname = {{ blog.disqus|tojson }};
+                    (function () {
+                        var dsq = document.createElement('script'); dsq.async = true;
+                        dsq.src = '//' + disqus_shortname + '.disqus.com/embed.js';
+                        (document.getElementsByTagName('head')[0] || document.getElementsByTagName('body')[0]).appendChild(dsq);
+                    })();
+                </script>
+            {% endif %}
+        </section>
+    </article>
+{% endblock %}

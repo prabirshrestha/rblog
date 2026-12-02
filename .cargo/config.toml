@@ -1,0 +1,12 @@
+include = [{ path = "config.local.toml", optional = true }]
+
+[build]
+build-dir = "{cargo-cache-home}/build/laravel-rust"
+
+# Link the C runtime statically so the Windows binary runs without the Visual C++ redistributable.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Resolve only crate versions published at least 7 days ago.
+[registry]
+global-min-publish-age = "7 days"
