@@ -1,4 +1,4 @@
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
 ENV HOST 0.0.0.0
 ENV PORT 8080

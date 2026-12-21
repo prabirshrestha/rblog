@@ -110,7 +110,7 @@ impl Post {
         let header = &raw[header_start..content_start + 3];
         let content = &raw[header.len() + 3..];
 
-        let mut metadata: PostMetadata = serde_yaml::from_str(header)?;
+        let mut metadata: PostMetadata = serde_norway::from_str(header)?;
 
         metadata.slug = match &metadata.slug {
             Some(slug) => Some(slug.trim().to_lowercase()),

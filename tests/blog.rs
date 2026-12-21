@@ -145,11 +145,11 @@ async fn returns_not_found_for_missing_resources() {
 }
 
 #[tokio::test]
-async fn rejects_unsupported_method_without_body() {
+async fn head_falls_back_to_get_without_body() {
     let service = app().await.service();
     let mut response = TestClient::head("http://localhost/posts/welcome/")
         .send(&service)
         .await;
-    assert_eq!(response.status_code, Some(StatusCode::METHOD_NOT_ALLOWED));
+    assert_eq!(response.status_code, Some(StatusCode::OK));
     assert!(response.take_bytes(None).await.unwrap().is_empty());
 }

@@ -17,19 +17,14 @@ vergen-gitcl = { version = "10.0.0", features = ["build"] }
 anyhow = "1.0.82"
 arc-swap = "1"
 argh = "0.1.13"
-async-fs = "2.1.2"
-chrono = { version = "0.4.37", features = ["serde"] }
-dotenv = "0.15.0"
-listenfd = "1.0.1"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
 mime = "0.3.17"
-mime_guess = "2.0.4"
-notify = "8"
+notify = "9"
 pulldown-cmark = "0.13"
-ructe = "0.18.0"
 salvo = { version = "1.0.0", features = ["affix-state", "anyhow", "caching-headers", "compression", "logging", "trailing-slash"] }
-schematic = { version = "0.20.0", features = ["yaml"] }
+schematic = { version = "0.21.0", features = ["yaml"] }
 serde = { version = "1.0.200", features = ["derive"] }
-serde_yaml = "0.9.32"
+serde_norway = "0.9.42"
 slug = "0.1.5"
 tokio = { version = "1.37.0", features = ["macros", "rt-multi-thread", "signal"] }
 tracing = "0.1.40"
