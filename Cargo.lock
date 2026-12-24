@@ -615,7 +615,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2589,9 +2589,9 @@ checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "schematic"
-version = "0.21.3"
+version = "0.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b9b65049e64d8ba1adea67780133e8c16c5237202484016dfe7bd53f93973d7"
+checksum = "658f5a2da2d0d87000fe4adc9bd0ee7d6f6fde84ce9061e4c394a906b08e62ad"
 dependencies = [
  "convert_case",
  "garde",
@@ -2609,9 +2609,9 @@ dependencies = [
 
 [[package]]
 name = "schematic_core"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f451590ddc34774307928294a1acccc0c1896a95f70e1b625682620354479b59"
+checksum = "2a770105c8a5f6e4f4348034506944dacc07f6b52f9bebf1750822d0a832037e"
 dependencies = [
  "convert_case",
  "darling",
@@ -2622,9 +2622,9 @@ dependencies = [
 
 [[package]]
 name = "schematic_macros"
-version = "0.21.3"
+version = "0.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "407b83e5f4a53bc6bd48a684bcfb0049500a9bcbd38ea6bb839d9895cda992c9"
+checksum = "7249db6a498ac6f62356b150f5a48599306f3fa53b29ba554dd563ecaadd575e"
 dependencies = [
  "quote",
  "schematic_core",
@@ -2633,9 +2633,9 @@ dependencies = [
 
 [[package]]
 name = "schematic_types"
-version = "0.13.3"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73fc1f604cc7aaf4ea87fb065053f8a14387d3273544d95c9d6f6196d0fa7c0a"
+checksum = "ddbb632378477f710523152e51fa69331e34f29b550eb718d79363f5480256e7"
 dependencies = [
  "indexmap",
  "serde_norway",
